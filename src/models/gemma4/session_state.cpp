@@ -213,19 +213,57 @@ model::Result Session::kv_back(int64_t positions) {
     const std::array<int64_t, 2> old_pos{pooled_[0].backed(), pooled_[1].backed()};
     const std::array<uint64_t, 2> old_bytes{pooled_[0].backing(), pooled_[1].backing()};
     for (int c = 0; c < cards; ++c) {
+        if (want <= pooled_[c].backed()) continue;   // this card already holds the positions
         const core::OnDevice on(m_.card_device(c));
         core::ExpertTier* tier = m_.tier(c);
         bool lent = false;
         bool lent_all = false;
         for (int attempt = 0;; ++attempt) {
             bool refused = false;
+            bool query_failed = false;
             std::string err;
-            if (pooled_[c].back(want, m_.kv_pool(c), m_.clear_stream(c), refused, err, m_.pool_spare(c))) {
+            bool backed_ok = false;
+            {
+                const std::lock_guard<std::mutex> lk(m_.kv_back_mu());
+                bool room_ok = true;
+                if (m_.pool_spare(c) > 0) {
+                    const uint64_t need = pooled_[c].growth(want);
+                    const uint64_t unmapped = pooled_[c].backed() == 0 && want > 0 ? pooled_[c].unmapped() : 0;
+                    const uint64_t page_need = need > unmapped ? need - unmapped : 0;
+                    const uint64_t free_res = page_need > 0 ? m_.kv_pool(c).reservoir.free_bytes() : 0;
+                    const uint64_t fresh = page_need > free_res ? page_need - free_res : 0;
+                    if (fresh > 0) {
+                        uint64_t room = 0;
+                        if (!on.ok()) {
+                            err = "cannot select device " + std::to_string(m_.card_device(c));
+                            (void) cudaGetLastError();
+                            room_ok = false;
+                            query_failed = true;
+                        } else if (!m_.pool_room(c, room, err)) {
+                            room_ok = false;
+                            query_failed = true;
+                        } else if (fresh > room) {
+                            room_ok = false;
+                            refused = true;
+                            err = "the VRAM reserve of " + std::to_string(m_.pool_spare(c) >> 20) + " MiB stays free";
+                        }
+                    }
+                }
+                if (room_ok) backed_ok = pooled_[c].back(want, m_.kv_pool(c), m_.clear_stream(c), refused, err, m_.pool_spare(c));
+            }
+            if (query_failed) {
+                if (lent && tier) {
+                    std::string r;
+                    tier->reclaim(r);
+                    tier->grow();
+                }
+                return {model::Status::Error, "gemma4: " + err};
+            }
+            if (backed_ok) {
                 if (lent_all && tier) {
                     std::string r;
                     if (!tier->reclaim(r))
-                        basalt::log::warn("basalt gemma4", "the KV caches took expert slots at %lld positions: %s",
-                                          (long long) want, r.c_str());
+                        basalt::log::warn("basalt gemma4", "the KV caches took expert slots at %lld positions: %s", (long long) want, r.c_str());
                 }
                 break;   // this card is backed; the next card grows beside it
             }
@@ -253,6 +291,7 @@ model::Result Session::kv_back(int64_t positions) {
             tier->settle();
             if (attempt == 0) {
                 tier->shrink();
+                lent = true;
             } else if (attempt == 1 && tier->partial_lend()) {
                 const uint64_t need_b = pooled_[c].growth(want);
                 if (tier->lend(need_b)) lent = true;

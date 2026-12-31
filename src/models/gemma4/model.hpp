@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,6 +152,9 @@ public:
     /// What a running session takes from the pool at least (set by each session made).
     void set_least(uint64_t bytes, int part = 0) { least_[(size_t) part] = bytes; }
     uint64_t pool_spare(int part = 0) const { return pool_spare_[(size_t) part]; }
+    std::mutex& kv_back_mu() const { return kv_back_mu_; }
+    /// The device memory the pool may take now (false with `err` on a CUDA query failure).
+    bool pool_room(int part, uint64_t& room, std::string& err) const;
     uint64_t elastic_room_bytes() const { return elastic_room_bytes_; }
     int64_t elastic_room_tokens() const { return elastic_room_tokens_; }
     /// The full layers' bytes of one position.
@@ -171,6 +175,8 @@ private:
     bool parked_ = false;
     bool vis_lent_ = false;
     uint64_t card_spare_ = 0;   ///< the free VRAM the plan keeps beside the caches
+    uint64_t vision_room_ = 0;  ///< extra picture region beyond the prompt path's buffers, subtracted from runtime free
+    mutable std::mutex kv_back_mu_;
     struct RangeBudget {
         core::KvFloorShape floor;
         uint64_t work = 0, extra = 0;
