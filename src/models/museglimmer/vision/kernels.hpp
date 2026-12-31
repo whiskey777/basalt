@@ -16,7 +16,7 @@ void launch_patch_rows(const uint8_t* a, const uint8_t* b, int gw, int n, float*
 
 /// x[i] = LayerNorm(e[order[i]] + the position table sampled for patch order[i]) (fp32, w and b fp32 [W]): the table
 /// (grid x grid rows of W) read bilinearly (align_corners false, taps outside it weigh 0) at the reference's coordinates of a
-/// gh x gw frame, raster index r reading (r / gh, r % gh) of a gw x gh grid.
+/// gh x gw frame, raster index r reading (r / gw, r % gw) of a gw x gh grid.
 void launch_embed(const float* e, const int32_t* order, const float* table, int grid, const float* w, const float* b, float* x,
                   int n, int W, int gh, int gw, float eps, cudaStream_t s);
 

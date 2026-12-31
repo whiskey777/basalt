@@ -29,10 +29,13 @@ struct Geometry;
 class TierExperts {
 public:
     ~TierExperts();
+    /// Device memory for the pointer table, choice log, and hand-off sequence.
+    static uint64_t device_bytes(int layers, int experts);
     /// `rows`: mapped host rows [max_rows * g.n_used][n_embd] the host's pairs land in. `max_rows`: the widest window
-    /// (up to kBatchRows). `staged`: prompts stage the experts off the card.
-    static std::unique_ptr<TierExperts> make(const Geometry& g, bool staged, core::ExpertTier& tier, float* rows, int max_rows,
-                                             std::string& err);
+    /// (up to kBatchRows). `staged`: prompts stage the experts off the card. `lo`, `n`: the tier covers the model's layers
+    /// [lo, lo + n) (a split card's slice; one card: 0 and every layer).
+    static std::unique_ptr<TierExperts> make(const Geometry& g, bool staged, core::ExpertTier& tier, int lo, int n,
+                                             float* rows, int max_rows, std::string& err);
 
     /// Some expert is (or may be) off the card: windows hand those pairs off and prompts stage them.
     bool off_card() const;
@@ -52,12 +55,19 @@ public:
     void issue_copies();
     /// At the window's end (before its sync): the choices' log to the host, for the next begin_window.
     void end_window(int rows, cudaStream_t stream);
+    /// A window whose layers did not run: its choices are not taken up (the next begin_window promotes nothing).
+    void abort_window();
     /// Before a prompt: every queued copy lands and the tables follow (the prompt reads the places as they are).
     bool prompt_begin(cudaStream_t stream, std::string& err);
     /// Park the doorbell thread while asleep (no periodic wakeups) and unpark it on wake.
     void set_parked(bool parked);
     /// Whether the doorbell's thread hit an error: the bell is aborted for good.
     bool failed(std::string& err) const;
+#ifdef BASALT_TEST_INJECTION
+    /// Test-only (BASALT_TEST_INJECTION builds): the next end_window reports an expert failure, so a batch's
+    /// second-card check fails after the forward, as a late card failure would.
+    void arm_end_window_failure_for_test();
+#endif
 
 private:
     struct Impl;

@@ -358,6 +358,7 @@ set_target_properties(gemma4_kernels PROPERTIES CUDA_ARCHITECTURES ${BASALT_CUDA
 target_include_directories(gemma4_kernels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gemma4_kernels PUBLIC $<LINK_ONLY:core> ${_gpu_runtime_target})
 add_library(model_gemma4 STATIC src/models/gemma4/adapter.cpp src/models/gemma4/pack.cpp src/models/gemma4/model.cpp
+  src/models/gemma4/placement.cpp
   src/models/gemma4/prompt.cpp src/models/gemma4/session.cpp src/models/gemma4/session_decode.cpp src/models/gemma4/session_forward.cpp
   src/models/gemma4/session_prompt.cpp src/models/gemma4/session_state.cpp src/models/gemma4/vision.cpp src/models/gemma4/vision_encoder.cpp
   src/models/gemma4/experts.cpp)
@@ -390,6 +391,13 @@ if(BUILD_TESTING)
   basalt_embed_manifest(gemma4_checkpoint_test)
   basalt_gpu_test(NAME gemma4_checkpoint_test COMMAND gemma4_checkpoint_test)
   set_tests_properties(gemma4_checkpoint_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  # a split batch window whose second card fails late (needs a pack, two GPUs and BASALT_TEST_INJECTION)
+  add_executable(gemma4_split_batch_test src/models/gemma4/split_batch_test.cpp)
+  target_include_directories(gemma4_split_batch_test PRIVATE ${_gpu_include_directories})
+  target_link_libraries(gemma4_split_batch_test PRIVATE model_gemma4 warnings)
+  basalt_embed_manifest(gemma4_split_batch_test)
+  basalt_gpu_test(NAME gemma4_split_batch_test COMMAND gemma4_split_batch_test)
+  set_tests_properties(gemma4_split_batch_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   # the encoder on the real projector: plans, times and the rows for an outside reference (not a ctest: needs the pack)
   add_executable(gemma4_vision_parity src/models/gemma4/vision_parity.cpp src/models/gemma4/vision.cpp)
   target_include_directories(gemma4_vision_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
